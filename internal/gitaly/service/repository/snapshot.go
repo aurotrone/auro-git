@@ -1,0 +1,31 @@
+package repository
+
+import (
+	"errors"
+
+	"github.com/aurotrone/auro-git/internal/git/localrepo"
+	"github.com/aurotrone/auro-git/internal/structerr"
+	"github.com/aurotrone/auro-git/proto/go/gitalypb"
+	"github.com/aurotrone/auro-git/streamio"
+)
+
+func (s *server) GetSnapshot(in *gitalypb.GetSnapshotRequest, stream gitalypb.RepositoryService_GetSnapshotServer) error {
+	if err := s.locator.ValidateRepository(stream.Context(), in.GetRepository()); err != nil {
+		return structerr.NewInvalidArgument("%w", err)
+	}
+
+	writer := streamio.NewWriter(func(p []byte) error {
+		return stream.Send(&gitalypb.GetSnapshotResponse{Data: p})
+	})
+
+	err := s.localRepoFactory.Build(in.GetRepository()).CreateSnapshot(stream.Context(), writer)
+	switch {
+	case errors.Is(err, localrepo.ErrSnapshotAlternates):
+		// This RPC historically does not consider an invalid alternates as a hard failure.
+		s.logger.WithField("error", err).WarnContext(stream.Context(), "error getting alternate object directories")
+	case err != nil:
+		return err
+	}
+
+	return nil
+}
